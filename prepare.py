@@ -1,6 +1,6 @@
 """
 One-time data preparation for autoresearch experiments.
-Downloads data shards and trains a BPE tokenizer.
+Downloads data shards and trains the 8192-vocab BPE tokenizer (as the original repo).
 
 Usage:
     python prepare.py                  # full prep (download + tokenizer)
@@ -9,17 +9,16 @@ Usage:
 Data and tokenizer are stored in ~/.cache/autoresearch/.
 """
 
+import argparse
+import math
 import os
+import pickle
 import sys
 import time
-import math
-import argparse
-import pickle
 from multiprocessing import Pool
 
-import requests
 import pyarrow.parquet as pq
-import rustbpe
+import requests
 import tiktoken
 import torch
 
@@ -27,8 +26,8 @@ import torch
 # Constants (fixed, do not modify)
 # ---------------------------------------------------------------------------
 
-MAX_SEQ_LEN = 2048       # context length
-TIME_BUDGET = 300        # training time budget in seconds (5 minutes)
+MAX_SEQ_LEN = 4096       # context length (original repo: 2048)
+TRAIN_STEPS = 1000       # optimizer updates per experiment
 EVAL_TOKENS = 40 * 524288  # number of tokens for val eval
 
 # ---------------------------------------------------------------------------
@@ -49,6 +48,7 @@ SPLIT_PATTERN = r"""'(?i:[sdmt]|ll|ve|re)|[^\r\n\p{L}\p{N}]?+\p{L}+|\p{N}{1,2}| 
 
 SPECIAL_TOKENS = [f"<|reserved_{i}|>" for i in range(4)]
 BOS_TOKEN = "<|reserved_0|>"
+
 
 # ---------------------------------------------------------------------------
 # Data download
@@ -111,16 +111,19 @@ def download_data(num_shards, download_workers=8):
 
     ok = sum(1 for r in results if r)
     print(f"Data: {ok}/{len(ids)} shards ready at {DATA_DIR}")
+    if ok != len(ids):
+        raise RuntimeError("Incomplete dataset. Run prepare.py again to retry missing shards.")
 
-# ---------------------------------------------------------------------------
-# Tokenizer training
-# ---------------------------------------------------------------------------
 
 def list_parquet_files():
     """Return sorted list of parquet file paths in the data directory."""
     files = sorted(f for f in os.listdir(DATA_DIR) if f.endswith(".parquet") and not f.endswith(".tmp"))
     return [os.path.join(DATA_DIR, f) for f in files]
 
+
+# ---------------------------------------------------------------------------
+# Tokenizer training (original repo: 8192-vocab BPE on the training shards)
+# ---------------------------------------------------------------------------
 
 def text_iterator(max_chars=1_000_000_000, doc_cap=10_000):
     """Yield documents from training split (all shards except pinned val shard)."""
@@ -154,7 +157,8 @@ def train_tokenizer():
         print("Tokenizer: need at least 2 data shards (1 train + 1 val). Download more data first.")
         sys.exit(1)
 
-    # --- Train with rustbpe ---
+    # --- Train with rustbpe (only needed here, not at training time) ---
+    import rustbpe
     print("Tokenizer: training BPE tokenizer...")
     t0 = time.time()
 
@@ -251,6 +255,10 @@ def get_token_bytes(device="cpu"):
         return torch.load(f, map_location=device)
 
 
+# ---------------------------------------------------------------------------
+# Data loading
+# ---------------------------------------------------------------------------
+
 def _document_batches(split, tokenizer_batch_size=128):
     """Infinite iterator over document batches from parquet files."""
     parquet_paths = list_parquet_files()
@@ -266,7 +274,7 @@ def _document_batches(split, tokenizer_batch_size=128):
         for filepath in parquet_paths:
             pf = pq.ParquetFile(filepath)
             for rg_idx in range(pf.num_row_groups):
-                rg = pf.read_row_group(rg_idx)
+                rg = pf.read_row_group(rg_idx, columns=["text"])
                 batch = rg.column('text').to_pylist()
                 for i in range(0, len(batch), tokenizer_batch_size):
                     yield batch[i:i+tokenizer_batch_size], epoch
@@ -341,7 +349,7 @@ def make_dataloader(tokenizer, B, T, split, buffer_size=1000):
 # ---------------------------------------------------------------------------
 
 @torch.no_grad()
-def evaluate_bpb(model, tokenizer, batch_size):
+def evaluate_bpb(model, tokenizer, batch_size, *, max_batches=None):
     """
     Bits per byte (BPB): vocab size-independent evaluation metric.
     Sums per-token cross-entropy (in nats), sums target byte lengths,
@@ -352,6 +360,8 @@ def evaluate_bpb(model, tokenizer, batch_size):
     token_bytes = get_token_bytes(device="cuda")
     val_loader = make_dataloader(tokenizer, batch_size, MAX_SEQ_LEN, "val")
     steps = EVAL_TOKENS // (batch_size * MAX_SEQ_LEN)
+    if max_batches is not None:
+        steps = min(steps, max_batches)
     total_nats = 0.0
     total_bytes = 0
     for _ in range(steps):
