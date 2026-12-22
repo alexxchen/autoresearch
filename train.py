@@ -9,6 +9,7 @@ os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import torch
 import torch.nn as nn
+from fla.models import GatedDeltaNetConfig, GatedDeltaNetForCausalLM, GLAConfig, GLAForCausalLM
 from fla.modules import FusedCrossEntropyLoss
 
 from custom_models import (
@@ -38,6 +39,10 @@ MODELS = {
     "kda": (KDAConfig, KDAForCausalLM, {"head_dim": HEAD_DIM}),
     "complex_delta_net": (ComplexDeltaNetConfig, ComplexDeltaNetForCausalLM, KDA_OUTPUT_GATE),
     "oscillatory_delta_net": (OscillatoryDeltaNetConfig, OscillatoryDeltaNetForCausalLM, KDA_OUTPUT_GATE),
+    # Reference baselines from fla, sized like KDA (4 heads, 128 x 128 state per head) with
+    # their own output gates (full-rank SiLU for Gated DeltaNet, swish for GLA).
+    "gated_deltanet": (GatedDeltaNetConfig, GatedDeltaNetForCausalLM, {"head_dim": HEAD_DIM, "expand_v": 1}),
+    "gla": (GLAConfig, GLAForCausalLM, {"expand_k": 1, "expand_v": 1}),
 }
 
 
