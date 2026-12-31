@@ -6,26 +6,18 @@ optimizer updates and validation split stay fixed. Lower validation bits per byt
 
 ## Run in the pretraining image
 
-From the project root on a machine with an NVIDIA GPU, start a container with
-a persistent cache. The image already contains the runtime dependencies.
+[run.sh](run.sh) is the entry point. From the project root on a machine with an
+NVIDIA GPU, it runs `prepare.py` or `train.py` in the pretraining image, which
+already contains the runtime dependencies. The repo is mounted read-only; data,
+tokenizer and compile caches persist in `~/.cache/autoresearch`.
 
 ```bash
-mkdir -p "$HOME/.cache/autoresearch"
-docker run --rm -it --gpus all --shm-size=2g \
-  -u "$(id -u):$(id -g)" -e USER="$USER" -e HOME=/tmp \
-  -e TRITON_CACHE_DIR=/tmp/.cache/autoresearch/triton \
-  -v "$HOME/.cache/autoresearch:/tmp/.cache/autoresearch" \
-  -v "$PWD:/work" -w /work \
-  alecchen123/hnn:flame-pretrain-fla-v0.3.1 bash
+./run.sh prepare          # once: download data, build the tokenizer
+./run.sh --smoke-test     # check the training loop
+./run.sh > run.log 2>&1   # full run (ODN, 1,000 updates)
 ```
 
-Inside the container, prepare the data once and check the training loop.
-
-```bash
-python prepare.py
-python train.py --model oscillatory_delta_net --smoke-test
-python train.py --model oscillatory_delta_net
-```
+Arguments after `./run.sh` go to `train.py`. Set `GPUS=device=1` to pick a GPU.
 
 `prepare.py` uses the original autoresearch tokenizer: an 8,192-entry BPE saved as
 `~/.cache/autoresearch/tokenizer/tokenizer.pkl` and `token_bytes.pt`. If those files
@@ -45,7 +37,7 @@ trained as separate sequences (varlen): the recurrent state and short-conv cache
 do not carry over from one packed document to the next. Training time includes any
 Triton compilation during updates and can vary by model.
 
-Use `python train.py --model oscillatory_delta_net --steps 2000` to override the step count.
+Use `./run.sh --steps 2000` to override the step count.
 Use the same number of steps for every run in a comparison. Validation
 runs separately after the last update.
 Compare results from the same GPU, data cache and tokenizer. Establish a fresh
