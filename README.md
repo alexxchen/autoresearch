@@ -13,6 +13,7 @@ tokenizer and compile caches persist in `~/.cache/autoresearch`.
 
 ```bash
 ./run.sh prepare          # once: download data, build the tokenizer
+./run.sh check            # parameter budget, causality, document isolation
 ./run.sh --smoke-test     # check the training loop
 ./run.sh > run.log 2>&1   # full run (ODN, 1,000 updates)
 ```
@@ -52,7 +53,9 @@ baseline when switching from the original GPT setup.
 Only the attention may change: `oscillatory_delta_net.py`, `transport.py`,
 `frequency_initialization.py` and `ops/` in `custom_models/oscillatory_delta_net/`.
 The rest of the backbone, the [training recipe](train.py), data and evaluation stay
-fixed. `./check_scope.sh` checks this against the baseline commit (see [program.md](program.md)).
+fixed. `./check_scope.sh` checks this against the baseline commit, and `./run.sh check`
+checks the parameter budget (at most 5% above the baseline), causality and document
+isolation on the real model (see [program.md](program.md)).
 The defaults use 8 layers, width 512, 4 heads, 4,096 tokens per sequence,
 64 sequences per microbatch and 262,144 tokens per AdamW step.
 

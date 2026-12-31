@@ -7,7 +7,7 @@ This is an experiment to have the LLM do its own research.
 To set up a new experiment, work with the user to:
 
 1. **Agree on a run tag**: propose a tag based on today's date (e.g. `mar5`). The branch `autoresearch/<tag>` must not already exist — this is a fresh run.
-2. **Create the branch**: `git checkout -b autoresearch/<tag>` from current master.
+2. **Create the branch**: `git checkout -b autoresearch/<tag> LLM-task`. Branch from `LLM-task`, which holds ODN, `run.sh` and the checks; `master` is the unrelated upstream code.
 3. **Read the in-scope files**: The repo is small. Read these files for full context:
    - `README.md` — repository context.
    - `prepare.py` — fixed constants, data prep, tokenizer, dataloader, evaluation. Do not modify.
@@ -34,16 +34,24 @@ Keep the layer's constructor and `forward` compatible with the existing block: t
 - `train.py`: the training recipe, `MODELS` and the options passed to ODN (output gate included).
 - `prepare.py`: data, tokenizer, dataloader, training constants and `evaluate_bpb`, the ground-truth metric.
 - In `custom_models/oscillatory_delta_net/`: `modeling_oscillatory_delta_net.py` (block layout, norms, MLP, embeddings, LM head, weight init), `configuration_oscillatory_delta_net.py` and `__init__.py`; also `custom_models/__init__.py`.
-- `run.sh`, `README.md`, `program.md`, `check_scope.sh` and every other file in the repository.
+- `run.sh`, `README.md`, `program.md`, `check_scope.sh`, `check_model.py` and every other file in the repository.
 - Packages and dependencies: use what the pretraining image already has.
 
 `./check_scope.sh` enforces this: it fails if anything outside the files above changed since the baseline commit (the first data row of `results.tsv`).
+
+**Parameter budget**: the model may have at most 5% more parameters than the ODN baseline (36,814,464, so at most 38,655,187). Fewer is fine.
+
+**No leaks**: the attention must stay causal (the output at position t depends only on tokens <= t) and must not carry information across documents packed into one row (`cu_seqlens` boundaries). A leak makes val_bpb look far better than the model is.
+
+`./run.sh check` (about a minute) checks the parameter budget, causality and document isolation on the real model. Never train a change that fails it.
 
 **Minimize val_bpb** at the fixed step count. Only vary the attention design. Record the change in the results description.
 
 **VRAM** is a soft constraint. Some increase is acceptable for meaningful val_bpb gains, but it should not blow up dramatically.
 
-**Simplicity criterion**: All else being equal, simpler is better. A small improvement that adds ugly complexity is not worth it. Conversely, removing something and getting equal or better results is a great outcome — that's a simplification win. When evaluating whether to keep a change, weigh the complexity cost against the improvement magnitude. A 0.001 val_bpb improvement that adds 20 lines of hacky code? Probably not worth it. A 0.001 val_bpb improvement from deleting code? Definitely keep. An improvement of ~0 but much simpler code? Keep.
+**Keep threshold**: a change counts as an improvement only if its val_bpb is at least **0.005** below the current best (the lowest val_bpb among kept commits, the baseline at first). Smaller differences are run-to-run noise: the same configuration trained twice differs by about 0.001, because the GPU kernels are not bitwise deterministic. Never keep a change because of a gain under 0.005.
+
+**Simplicity criterion**: All else being equal, simpler is better. An improvement of 0.005 or more that adds a lot of hacky code may still not be worth it. A change that only removes or simplifies code may be kept if its val_bpb is within 0.005 of the current best; the current best stays the lowest kept val_bpb, so simplifications cannot drift the result upward.
 
 **The first run**: Your very first run should always be to establish the baseline, so you will run the training script as is.
 
@@ -90,10 +98,10 @@ Example:
 
 ```
 commit	val_bpb	memory_gb	status	description
-a1b2c3d	0.997900	44.0	keep	baseline
-b2c3d4e	0.993200	44.2	keep	increase LR to 0.04
-c3d4e5f	1.005000	44.0	discard	switch to GeLU activation
-d4e5f6g	0.000000	0.0	crash	double model width (OOM)
+a1b2c3d	1.106721	67.4	keep	baseline (ODN)
+b2c3d4e	1.099800	67.9	keep	per-head learnable clock scale
+c3d4e5f	1.103900	67.4	discard	SiLU instead of sigmoid in the clock gate (-0.0028 < 0.005)
+d4e5f6g	0.000000	0.0	crash	full-rank transport per oscillator (OOM)
 ```
 
 ## The experiment loop
@@ -104,13 +112,13 @@ LOOP FOREVER:
 
 1. Look at the git state: the current branch/commit we're on
 2. Implement one attention change in ODN.
-3. git commit, then run `./check_scope.sh`. If it fails, undo the out-of-scope changes (amend the commit) before running anything.
+3. git commit, then run `./check_scope.sh` and `./run.sh check`. If `check_scope.sh` fails, undo the out-of-scope changes (amend the commit). If `./run.sh check` fails (too many parameters or a leak), fix the change or discard it (`git reset --hard HEAD~1`, log it as `discard`). Do not train until both pass.
 4. Run the experiment: `./run.sh --model "$MODEL" > run.log 2>&1` (redirect everything — do NOT use tee or let output flood your context)
 5. Read out the results: `grep "^val_bpb:\|^peak_vram_mb:" run.log`
 6. If the grep output is empty, the run crashed. Run `tail -n 50 run.log` to read the Python stack trace and attempt a fix. If you can't get things to work after more than a few attempts, give up.
 7. Record the results in the tsv (NOTE: do not commit the results.tsv file, leave it untracked by git)
-8. If val_bpb improved (lower), you "advance" the branch, keeping the git commit
-9. If val_bpb is equal or worse, you git reset back to where you started
+8. If val_bpb is at least 0.005 below the current best (or the change is a pure simplification within 0.005 of it, see above), you "advance" the branch, keeping the git commit
+9. Otherwise you git reset back to where you started
 
 The idea is that you are a completely autonomous researcher trying things out. If they work, keep. If they don't, discard. And you're advancing the branch so that you can iterate. If you feel like you're getting stuck in some way, you can rewind but you should probably do this very very sparingly (if ever).
 

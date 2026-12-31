@@ -2,6 +2,7 @@
 # Entry point: run prepare.py or train.py in the pretraining image, from the host.
 #
 #   ./run.sh prepare [ARGS]   python prepare.py [ARGS]: download data and build the tokenizer (once; needs network)
+#   ./run.sh check            python check_model.py: parameter budget, causality, document isolation (~1 min)
 #   ./run.sh [ARGS]           python train.py [ARGS]: e.g. ./run.sh --smoke-test, ./run.sh --steps 2000
 #
 # The repo is mounted read-only; data, tokenizer and Triton/Inductor caches persist in ~/.cache/autoresearch.
@@ -16,6 +17,9 @@ mkdir -p "$CACHE"
 if [ "${1:-}" = prepare ]; then
   shift
   cmd=(python -u prepare.py "$@"); net=()
+elif [ "${1:-}" = check ]; then
+  shift
+  cmd=(python -u check_model.py "$@"); net=(--network none)
 else
   cmd=(python -u train.py "$@"); net=(--network none)
 fi
