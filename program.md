@@ -12,7 +12,7 @@ To set up a new experiment, work with the user to:
    - `README.md` — repository context.
    - `prepare.py` — fixed constants, data prep, tokenizer, dataloader, evaluation. Do not modify.
    - `train.py` — fixed training recipe and model selection. Do not modify.
-   - The baseline is `oscillatory_delta_net` (ODN). Set `MODEL=oscillatory_delta_net` for the run. Read the attention implementation in `custom_models/oscillatory_delta_net/` and its local operations. Ensure the baseline is tracked in git before comparing changes: `check_scope.sh` only sees tracked history.
+   - The baseline is `oscillatory_delta_net` (ODN), the only model `./run.sh` trains. Read the attention implementation in `custom_models/oscillatory_delta_net/` and its local operations. Ensure the baseline is tracked in git before comparing changes: `check_scope.sh` only sees tracked history.
 4. **Verify data exists**: Check that `~/.cache/autoresearch/` contains data shards and a tokenizer. Run `./run.sh prepare` to populate the cache if needed.
 5. **Initialize results.tsv**: Create `results.tsv` with just the header row. The baseline will be recorded after the first run.
 6. **Confirm and go**: Confirm setup looks good.
@@ -21,7 +21,7 @@ Once you get confirmation, kick off the experimentation.
 
 ## Experimentation
 
-Each experiment runs on a single GPU. Each run uses **1,000 optimizer updates** by default, processing 262,144,000 training tokens. Keep the step count identical across all trials and their baseline. Launch it with the entry script `./run.sh --model "$MODEL"`, which runs `train.py` in the pretraining image.
+Each experiment runs on a single GPU. Each run uses **1,000 optimizer updates** by default, processing 262,144,000 training tokens. Keep the step count identical across all trials and their baseline. Launch it with `./run.sh` and no arguments: it trains ODN with `train.py` in the pretraining image and writes all output to `run.log`.
 
 **Only the attention may change.** These are the only files you may edit, all in `custom_models/oscillatory_delta_net/`:
 - `oscillatory_delta_net.py` — the `OscillatoryDeltaNet` attention layer.
@@ -113,7 +113,7 @@ LOOP FOREVER:
 1. Look at the git state: the current branch/commit we're on
 2. Implement one attention change in ODN.
 3. git commit, then run `./check_scope.sh` and `./run.sh check`. If `check_scope.sh` fails, undo the out-of-scope changes (amend the commit). If `./run.sh check` fails (too many parameters or a leak), fix the change or discard it (`git reset --hard HEAD~1`, log it as `discard`). Do not train until both pass.
-4. Run the experiment: `./run.sh --model "$MODEL" > run.log 2>&1` (redirect everything — do NOT use tee or let output flood your context)
+4. Run the experiment: `./run.sh` (no arguments; it writes everything to `run.log` itself — do NOT cat the log or let output flood your context)
 5. Read out the results: `grep "^val_bpb:\|^peak_vram_mb:" run.log`
 6. If the grep output is empty, the run crashed. Run `tail -n 50 run.log` to read the Python stack trace and attempt a fix. If you can't get things to work after more than a few attempts, give up.
 7. Record the results in the tsv (NOTE: do not commit the results.tsv file, leave it untracked by git)

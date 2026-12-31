@@ -7,18 +7,18 @@ optimizer updates and validation split stay fixed. Lower validation bits per byt
 ## Run in the pretraining image
 
 [run.sh](run.sh) is the entry point. From the project root on a machine with an
-NVIDIA GPU, it runs `prepare.py` or `train.py` in the pretraining image, which
+NVIDIA GPU, it runs `prepare.py`, `check_model.py` or `train.py` in the pretraining image, which
 already contains the runtime dependencies. The repo is mounted read-only; data,
 tokenizer and compile caches persist in `~/.cache/autoresearch`.
 
 ```bash
-./run.sh prepare          # once: download data, build the tokenizer
-./run.sh check            # parameter budget, causality, document isolation
-./run.sh --smoke-test     # check the training loop
-./run.sh > run.log 2>&1   # full run (ODN, 1,000 updates)
+./run.sh prepare   # once: download data, build the tokenizer
+./run.sh check     # parameter budget, causality, document isolation
+./run.sh           # full run (ODN, 1,000 updates), all output in run.log
 ```
 
-Arguments after `./run.sh` go to `train.py`. Set `GPUS=device=1` to pick a GPU.
+`./run.sh` takes no training arguments, so every run uses the same model and step
+count. Set `GPUS=device=1` to pick a GPU.
 
 `prepare.py` uses the original autoresearch tokenizer: an 8,192-entry BPE saved as
 `~/.cache/autoresearch/tokenizer/tokenizer.pkl` and `token_bytes.pt`. If those files
@@ -28,7 +28,6 @@ image does not include (`pip install rustbpe`). Alternatively, copy both files f
 For a quick check, `python prepare.py --num-shards 1` fetches one training shard
 and the pinned validation shard. Run the default preparation before collecting results.
 
-The smoke test runs one microbatch, one optimizer step and one validation batch.
 A full run uses **1,000 optimizer updates** by default, with one microbatch of
 64 x 4,096 tokens per update and 262,144,000 training tokens total. All updates
 count from step 1. AdamW (betas 0.9/0.95, weight decay 0.1, gradient clipping 1.0)
@@ -38,8 +37,7 @@ trained as separate sequences (varlen): the recurrent state and short-conv cache
 do not carry over from one packed document to the next. Training time includes any
 Triton compilation during updates and can vary by model.
 
-Use `./run.sh --steps 2000` to override the step count.
-Use the same number of steps for every run in a comparison. Validation
+Validation
 runs separately after the last update.
 Compare results from the same GPU, data cache and tokenizer. Establish a fresh
 baseline when switching from the original GPT setup.
