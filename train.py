@@ -12,11 +12,7 @@ import torch.nn as nn
 from fla.models import GatedDeltaNetConfig, GatedDeltaNetForCausalLM, GLAConfig, GLAForCausalLM
 from fla.modules import FusedCrossEntropyLoss
 
-from custom_models import (
-    ComplexDeltaNetConfig, ComplexDeltaNetForCausalLM,
-    KDAConfig, KDAForCausalLM,
-    OscillatoryDeltaNetConfig, OscillatoryDeltaNetForCausalLM,
-)
+from custom_models import OscillatoryDeltaNetConfig, OscillatoryDeltaNetForCausalLM
 from prepare import MAX_SEQ_LEN, TRAIN_STEPS, Tokenizer, evaluate_bpb, make_dataloader
 
 # Keep the surrounding model and training recipe fixed across attention experiments.
@@ -32,12 +28,10 @@ WARMDOWN_FRAC = 0.7  # linear decay to FINAL_LR_FRAC over the last fraction of t
 FINAL_LR_FRAC = 0.0  # LR at the end, as a fraction of LEARNING_RATE
 
 # Same output gate as KDA (low-rank hidden -> head_v_dim -> value_dim with bias, sigmoid), so the
-# backbones differ only in the recurrence. The ODN/CDN config defaults are full-rank SiLU.
+# backbones differ only in the recurrence. The ODN config defaults are full-rank SiLU.
 KDA_OUTPUT_GATE = {"output_gate_type": "low_rank", "output_gate_activation": "sigmoid"}
 
 MODELS = {
-    "kda": (KDAConfig, KDAForCausalLM, {"head_dim": HEAD_DIM}),
-    "complex_delta_net": (ComplexDeltaNetConfig, ComplexDeltaNetForCausalLM, KDA_OUTPUT_GATE),
     "oscillatory_delta_net": (OscillatoryDeltaNetConfig, OscillatoryDeltaNetForCausalLM, KDA_OUTPUT_GATE),
     # Reference baselines from fla, sized like KDA (4 heads, 128 x 128 state per head) with
     # their own output gates (full-rank SiLU for Gated DeltaNet, swish for GLA).
@@ -117,7 +111,7 @@ def learning_rate(step, num_steps):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=MODELS, default="kda")
+    parser.add_argument("--model", choices=MODELS, default="oscillatory_delta_net")
     run = parser.add_mutually_exclusive_group()
     run.add_argument("--steps", type=int, default=TRAIN_STEPS,
                      help="Number of optimizer updates (default: %(default)s).")

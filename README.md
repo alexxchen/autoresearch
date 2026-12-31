@@ -1,6 +1,6 @@
 # autoresearch
 
-This fork compares attention architectures using the local models in `custom_models/`.
+This fork studies the OscillatoryDeltaNet (ODN) attention in `custom_models/`.
 Each run starts from fresh weights. The tokenizer, data packing, optimizer, number of
 optimizer updates and validation split stay fixed. Lower validation bits per byte (BPB) is better.
 
@@ -23,8 +23,8 @@ Inside the container, prepare the data once and check the training loop.
 
 ```bash
 python prepare.py
-python train.py --model kda --smoke-test
-python train.py --model kda
+python train.py --model oscillatory_delta_net --smoke-test
+python train.py --model oscillatory_delta_net
 ```
 
 `prepare.py` uses the original autoresearch tokenizer: an 8,192-entry BPE saved as
@@ -45,8 +45,8 @@ trained as separate sequences (varlen): the recurrent state and short-conv cache
 do not carry over from one packed document to the next. Training time includes any
 Triton compilation during updates and can vary by model.
 
-Use `python train.py --model kda --steps 2000` to override the step count.
-Use the same number of steps for every model in a comparison. Validation
+Use `python train.py --model oscillatory_delta_net --steps 2000` to override the step count.
+Use the same number of steps for every run in a comparison. Validation
 runs separately after the last update.
 Compare results from the same GPU, data cache and tokenizer. Establish a fresh
 baseline when switching from the original GPT setup.
@@ -55,22 +55,19 @@ baseline when switching from the original GPT setup.
 
 | `--model` | Attention implementation |
 | --- | --- |
-| `kda` (default) | [KimiDeltaAttention](custom_models/kda/kda.py) |
-| `complex_delta_net` | [ComplexDeltaNet](custom_models/complex_delta_net/complex_delta_net.py) |
-| `oscillatory_delta_net` | [OscillatoryDeltaNet](custom_models/oscillatory_delta_net/oscillatory_delta_net.py) |
+| `oscillatory_delta_net` (default) | [OscillatoryDeltaNet](custom_models/oscillatory_delta_net/oscillatory_delta_net.py) |
 
-Use `python train.py --model complex_delta_net` or
-`python train.py --model oscillatory_delta_net` to switch baselines.
-Edit the selected attention module and its local `ops/` as needed.
-Keep the rest of the backbone and [training recipe](train.py) fixed for a comparison.
+Only the attention may change: `oscillatory_delta_net.py`, `transport.py`,
+`frequency_initialization.py` and `ops/` in `custom_models/oscillatory_delta_net/`.
+The rest of the backbone, the [training recipe](train.py), data and evaluation stay
+fixed. `./check_scope.sh` checks this against the baseline commit (see [program.md](program.md)).
 The defaults use 8 layers, width 512, 4 heads, 4,096 tokens per sequence,
 64 sequences per microbatch and 262,144 tokens per AdamW step.
 
-All three models enable output gating and use the same gate: KDA's low-rank
-projection with sigmoid (`KDA_OUTPUT_GATE` in `train.py`), so the models differ
-only in the recurrence. The ComplexDeltaNet and OscillatoryDeltaNet config
-defaults (full-rank projection with SiLU) are overridden there. To reproduce the
-ungated runs, set `"use_gate": False` in the selected model's options in `MODELS`.
+ODN enables output gating with KDA's low-rank projection and sigmoid
+(`KDA_OUTPUT_GATE` in `train.py`). The ODN config default (full-rank projection
+with SiLU) is overridden there. To reproduce the ungated runs, set
+`"use_gate": False` in ODN's options in `MODELS`.
 
 [prepare.py](prepare.py) packs documents with one BOS each and supplies
 next-token targets. The trainer computes cross-entropy directly from logits.
